@@ -6626,7 +6626,13 @@ impl Window {
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::FileDrop(
+                FileDropEvent::Entered { .. }
+                | FileDropEvent::Pending { .. }
+                | FileDropEvent::Submit { .. },
+            ) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -10365,6 +10371,32 @@ mod tests {
         .unwrap();
 
         assert_eq!(child_bounds.get().size, size(px(300.), px(200.)));
+    }
+
+    #[gpui::test]
+    fn external_file_drop_after_keyboard_input(cx: &mut TestAppContext) {
+        struct Target(Vec<PathBuf>);
+
+        impl Render for Target {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .on_drop(cx.listener(|target, paths: &ExternalPaths, _, _| {
+                        target.0.extend_from_slice(&paths.0)
+                    }))
+            }
+        }
+
+        let (target, cx) = cx.add_window_view(|_, _| Target(Vec::new()));
+        let path = PathBuf::from("/tmp/file");
+        let position = point(px(30.), px(30.));
+        cx.simulate_keystrokes("down");
+        cx.simulate_event(FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths([path.clone()].into_iter().collect()),
+        });
+        cx.simulate_event(FileDropEvent::Submit { position });
+        cx.update(|_, cx| assert_eq!(target.read(cx).0, [path]));
     }
 
     struct FileDragView {
