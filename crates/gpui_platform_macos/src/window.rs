@@ -1965,15 +1965,8 @@ impl PlatformWindow for MacWindow {
             (state.native_view.as_ptr(), state.native_window)
         };
         unsafe {
-            let parent: *mut AnyObject = msg_send![view, superview];
-            if parent.is_null() {
-                return false;
-            }
-            let point: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
-            let local: NSPoint =
-                msg_send![parent, convertPoint: point, fromView: ptr::null::<AnyObject>()];
-            let hit: *mut AnyObject = msg_send![view, hitTest: local];
-            !hit.is_null() && hit != view
+            let position: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
+            is_over_subview(view, position)
         }
     }
 
@@ -2912,6 +2905,19 @@ pub(crate) unsafe fn native_cursor(style: CursorStyle) -> *mut AnyObject {
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
         }
+    }
+}
+
+unsafe fn is_over_subview(view: *mut AnyObject, position_in_window: NSPoint) -> bool {
+    unsafe {
+        let parent: *mut AnyObject = msg_send![view, superview];
+        if parent.is_null() {
+            return false;
+        }
+        let local: NSPoint =
+            msg_send![parent, convertPoint: position_in_window, fromView: ptr::null::<AnyObject>()];
+        let hit: *mut AnyObject = msg_send![view, hitTest: local];
+        !hit.is_null() && hit != view
     }
 }
 

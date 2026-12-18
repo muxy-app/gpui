@@ -10,7 +10,7 @@
 //! receives the keys that no view used, as AppKit passes them back up.
 
 use super::{
-    MacWindowState, convert_mouse_position, current_capslock, current_modifiers,
+    MacWindowState, convert_mouse_position, current_capslock, current_modifiers, is_over_subview,
     window_state_if_set, with_input_handler,
 };
 use crate::events::platform_input_from_native;
@@ -992,7 +992,14 @@ unsafe fn native_view_under_press(
 /// Notes whether the pointer is over a native view, and has AppKit rebuild the
 /// GPUI view's cursor rectangles when that changes.
 fn update_pointer_over_view(window_state: &Rc<Mutex<MacWindowState>>, position_in_window: NSPoint) {
-    let over_view = hit_test_native_view(window_state, position_in_window).is_some();
+    let Some(gpui_view) = window_state
+        .try_lock()
+        .map(|lock| lock.native_view.as_ptr())
+    else {
+        return;
+    };
+    let over_view = hit_test_native_view(window_state, position_in_window).is_some()
+        || unsafe { is_over_subview(gpui_view, position_in_window) };
     let Some(mut lock) = window_state.try_lock() else {
         return;
     };
@@ -1001,7 +1008,6 @@ fn update_pointer_over_view(window_state: &Rc<Mutex<MacWindowState>>, position_i
     }
     lock.native_views.pointer_over_view = over_view;
     let native_window = lock.native_window;
-    let gpui_view = lock.native_view.as_ptr();
     drop(lock);
     // SAFETY: The window and the GPUI view are live, and events are sent on the main
     // thread. The state is unlocked in case AppKit rebuilds the rectangles at once,
@@ -1046,7 +1052,7 @@ pub(super) fn check_pointer_after_frame(window_state: &Rc<Mutex<MacWindowState>>
 /// The GPUI view lies over every native view, so its own cursor would
 /// otherwise replace the one the native view chooses.
 pub(super) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
-    state.native_views.pointer_over_view && state.native_views.is_showing_any()
+    state.native_views.pointer_over_view
 }
 
 extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut AnyObject) -> Bool {
