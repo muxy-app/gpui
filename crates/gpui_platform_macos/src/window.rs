@@ -422,7 +422,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
 
         decl.add_method(
             sel!(canBecomeMainWindow),
-            yes as extern "C" fn(_, Sel) -> Bool,
+            (if name == c"GPUIPanel" { no } else { yes }) as extern "C" fn(_, Sel) -> Bool,
         );
         decl.add_method(
             sel!(canBecomeKeyWindow),
@@ -2779,6 +2779,10 @@ unsafe fn drop_window_state(object: &AnyObject) {
             drop(Rc::from_raw(raw as *mut Mutex<MacWindowState>));
         }
     }
+}
+
+extern "C" fn no(_: &AnyObject, _: Sel) -> Bool {
+    Bool::NO
 }
 
 extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
