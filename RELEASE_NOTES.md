@@ -46,6 +46,7 @@ renames **Unreleased** to the version and date, and starts a new empty
 
 ### Fixed
 
+- gpui_platform_linux: Keep X11 modifiers current when focus changes during a shortcut.
 - gpui: Keep cached views in the accessibility tree across frames.
 - gpui: Accept external file drops after keyboard input without requiring a mouse move first.
 - gpui: `#[gpui::bench]`, `bench_group!`, and `bench_main!` reach Criterion through gpui, so a benchmark crate no longer needs its own `criterion` dependency to use them. ([#286](https://github.com/zed-industries/gpui/pull/286))

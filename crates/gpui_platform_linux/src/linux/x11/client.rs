@@ -218,10 +218,6 @@ pub struct X11ClientState {
     pub(crate) xim_handler: Option<XimHandler>,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
-    // TODO: Can the other updates to `modifiers` be removed so that this is unnecessary?
-    // capslock logic was done analog to modifiers
-    pub last_modifiers_changed_event: Modifiers,
-    pub last_capslock_changed_event: Capslock,
 
     pub(crate) compose_state: Option<xkbc::compose::State>,
     pub(crate) pre_edit_text: Option<String>,
@@ -508,10 +504,8 @@ impl X11Connection {
                     activation_token: None,
                     ..environment.clone()
                 },
-                modifiers: Modifiers::default(),
-                capslock: Capslock::default(),
-                last_modifiers_changed_event: Modifiers::default(),
-                last_capslock_changed_event: Capslock::default(),
+                modifiers: modifiers_from_xkb(&xkb_state),
+                capslock: capslock_from_xkb(&xkb_state),
                 loop_handle: handle.clone(),
                 common,
                 last_click: Instant::now(),
@@ -1125,25 +1119,20 @@ impl X11Client {
                 );
                 let modifiers = modifiers_from_xkb(&state.xkb);
                 let capslock = capslock_from_xkb(&state.xkb);
-                if state.last_modifiers_changed_event == modifiers
-                    && state.last_capslock_changed_event == capslock
-                {
-                    drop(state);
-                } else {
-                    let focused_window_id = state.keyboard_focused_window?;
-                    state.modifiers = modifiers;
-                    state.last_modifiers_changed_event = modifiers;
-                    state.capslock = capslock;
-                    state.last_capslock_changed_event = capslock;
-                    drop(state);
+                let changed = state.modifiers != modifiers || state.capslock != capslock;
+                state.modifiers = modifiers;
+                state.capslock = capslock;
+                let focused_window = state.keyboard_focused_window;
+                drop(state);
 
-                    let focused_window = self.get_window(focused_window_id)?;
-                    focused_window.handle_input(PlatformInput::ModifiersChanged(
-                        ModifiersChangedEvent {
-                            modifiers,
-                            capslock,
-                        },
-                    ));
+                if changed
+                    && let Some(id) = focused_window
+                    && let Some(window) = self.get_window(id)
+                {
+                    window.handle_input(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                        modifiers,
+                        capslock,
+                    }));
                 }
 
                 if new_layout != old_layout {
@@ -1155,7 +1144,6 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
 
                 let modifiers = modifiers_from_state(event.state);
-                state.modifiers = modifiers;
                 state.pre_key_char_down.take();
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
 
@@ -1216,10 +1204,9 @@ impl X11Client {
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
-                let mut state = self.0.borrow_mut();
+                let state = self.0.borrow();
 
                 let modifiers = modifiers_from_state(event.state);
-                state.modifiers = modifiers;
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
 
                 let keystroke = {
@@ -1241,7 +1228,6 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
 
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
 
                 let position = point(
                     px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
@@ -1317,9 +1303,8 @@ impl X11Client {
             }
             Event::XinputButtonRelease(event) => {
                 let window = self.get_window(event.event)?;
-                let mut state = self.0.borrow_mut();
+                let state = self.0.borrow();
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
 
                 let position = point(
                     px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
@@ -1377,7 +1362,6 @@ impl X11Client {
                     px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
                 drop(state);
 
                 if event.valuator_mask[0] & 3 != 0 {
@@ -1420,7 +1404,6 @@ impl X11Client {
                     px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
                 drop(state);
 
                 let window = self.get_window(event.event)?;
@@ -1458,7 +1441,6 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 state.pinch_scale = 1.0;
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
                 let position = point(
                     px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
                     px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
@@ -1475,7 +1457,6 @@ impl X11Client {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
                 let position = point(
                     px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
                     px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
@@ -1498,7 +1479,6 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 state.pinch_scale = 1.0;
                 let modifiers = modifiers_from_xinput_info(event.mods);
-                state.modifiers = modifiers;
                 let position = point(
                     px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
                     px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
@@ -1537,7 +1517,7 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 state.pre_key_char_down = Some(keystroke_from_xkb(
                     &state.xkb,
-                    state.modifiers,
+                    modifiers_from_state(event.state),
                     event.detail.into(),
                 ));
                 let (mut ximc, mut xim_handler) = state.take_xim()?;
