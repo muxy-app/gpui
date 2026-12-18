@@ -79,6 +79,22 @@ use std::{
 
 mod native_views;
 
+type DisplayReconfigurationCallback = unsafe extern "C" fn(CGDirectDisplayID, u32, *mut c_void);
+const DISPLAY_BEGIN_CONFIGURATION_FLAG: u32 = 1;
+const DISPLAY_CHANGE_SETTLE_SECONDS: f64 = 1.0;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGDisplayRegisterReconfigurationCallback(
+        callback: DisplayReconfigurationCallback,
+        user_info: *mut c_void,
+    ) -> i32;
+    fn CGDisplayRemoveReconfigurationCallback(
+        callback: DisplayReconfigurationCallback,
+        user_info: *mut c_void,
+    ) -> i32;
+}
+
 const WINDOW_STATE_IVAR: &CStr = c"windowState";
 
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
@@ -422,6 +438,10 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(_, Sel));
         native_views::add_window_methods(&mut decl);
+        decl.add_method(
+            sel!(restoreFrameAfterDisplayChange),
+            restore_frame_after_display_change as extern "C" fn(_, Sel),
+        );
 
         decl.add_method(
             sel!(canBecomeMainWindow),
@@ -661,6 +681,7 @@ enum FrameSource {
 }
 
 struct MacWindowState {
+    frame_before_display_change: Option<NSRect>,
     handle: AnyWindowHandle,
     foreground_executor: ForegroundExecutor,
     background_executor: BackgroundExecutor,
@@ -1183,6 +1204,7 @@ impl MacWindow {
                     background_executor,
                     native_window,
                     native_view: native_view_ptr,
+                    frame_before_display_change: None,
                     blurred_view: None,
                     background_appearance: WindowBackgroundAppearance::Opaque,
                     cursor_style: CursorStyle::Arrow,
@@ -1243,6 +1265,7 @@ impl MacWindow {
                 .load_ptr::<*mut c_void>(&*native_window)
                 .write(Rc::into_raw(window.0.clone()).cast_mut().cast());
             let _: () = msg_send![native_window, setDelegate: native_window];
+            CGDisplayRegisterReconfigurationCallback(display_reconfigured, native_window.cast());
             (*native_view)
                 .class()
                 .instance_variable(WINDOW_STATE_IVAR)
@@ -1485,6 +1508,8 @@ impl Drop for MacWindow {
             FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
         }
         unsafe {
+            CGDisplayRemoveReconfigurationCallback(display_reconfigured, window.cast());
+            cancel_frame_restore(window);
             let _: () = msg_send![this.native_window, setDelegate: ptr::null_mut::<AnyObject>()];
         }
         this.input_handler.take();
@@ -3888,6 +3913,62 @@ extern "C" fn first_rect_for_character_range(
             )
         },
     )
+}
+
+unsafe extern "C" fn display_reconfigured(_: CGDirectDisplayID, flags: u32, context: *mut c_void) {
+    let window = context.cast::<AnyObject>();
+    unsafe {
+        cancel_frame_restore(window);
+        if flags & DISPLAY_BEGIN_CONFIGURATION_FLAG == 0 {
+            let _: () = msg_send![window, performSelector: sel!(restoreFrameAfterDisplayChange),
+                withObject: ptr::null::<AnyObject>(), afterDelay: DISPLAY_CHANGE_SETTLE_SECONDS];
+            return;
+        }
+        let state = get_window_state(&*window);
+        let mut state = state.lock();
+        if state.frame_before_display_change.is_none() && !state.is_fullscreen() {
+            state.frame_before_display_change = Some(state.native_window().frame());
+        }
+    }
+}
+
+unsafe fn cancel_frame_restore(window: *mut AnyObject) {
+    unsafe {
+        let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: window,
+            selector: sel!(restoreFrameAfterDisplayChange), object: ptr::null::<AnyObject>()];
+    }
+}
+
+extern "C" fn restore_frame_after_display_change(this: &AnyObject, _: Sel) {
+    let Some(marker) = MainThreadMarker::new() else {
+        return;
+    };
+    let state = unsafe { get_window_state(this) };
+    let mut state = state.lock();
+    let Some(frame) = state.frame_before_display_change else {
+        return;
+    };
+    if state.is_fullscreen() {
+        state.frame_before_display_change = None;
+        return;
+    }
+    if !NSScreen::screens(marker).iter().any(|screen| {
+        let bounds = screen.frame();
+        frame.origin.x >= bounds.origin.x
+            && frame.origin.y >= bounds.origin.y
+            && frame.origin.x + frame.size.width <= bounds.origin.x + bounds.size.width
+            && frame.origin.y + frame.size.height <= bounds.origin.y + bounds.size.height
+    }) {
+        return;
+    }
+    state.frame_before_display_change = None;
+    let changed = state.native_window().frame() != frame;
+    drop(state);
+    if changed {
+        unsafe {
+            let _: () = msg_send![this, setFrame: frame, display: Bool::YES];
+        }
+    }
 }
 
 fn get_frame(this: &AnyObject) -> NSRect {
