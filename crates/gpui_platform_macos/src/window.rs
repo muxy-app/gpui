@@ -49,6 +49,9 @@ use objc2_app_kit::{
     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
     NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardTypeURL,
+};
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
     NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
@@ -1129,7 +1132,7 @@ impl MacWindow {
             let () = msg_send![
                 native_window,
                 registerForDraggedTypes:
-                    &*NSArray::from_slice(&[NSFilenamesPboardType])
+                    &*NSArray::from_slice(&[NSFilenamesPboardType, NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardTypeURL])
             ];
             let () = msg_send![
                 native_window,
@@ -1942,7 +1945,8 @@ impl PlatformWindow for MacWindow {
                 return false;
             }
             let point: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
-            let local: NSPoint = msg_send![parent, convertPoint: point, fromView: ptr::null::<AnyObject>()];
+            let local: NSPoint =
+                msg_send![parent, convertPoint: point, fromView: ptr::null::<AnyObject>()];
             let hit: *mut AnyObject = msg_send![view, hitTest: local];
             !hit.is_null() && hit != view
         }
@@ -4120,6 +4124,14 @@ extern "C" fn perform_drag_operation(
     send_file_drop_event(window_state, FileDropEvent::Submit { position }).to_objc()
 }
 
+fn file_url_path(url: &NSString) -> Option<PathBuf> {
+    let url = NSURL::URLWithString(url)?;
+    if !url.isFileURL() {
+        return None;
+    }
+    url.to_file_path().filter(|path| path.is_absolute())
+}
+
 fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPaths> {
     let mut paths = SmallVec::new();
     let pasteboard: *mut AnyObject = unsafe { msg_send![dragging_info, draggingPasteboard] };
@@ -4132,15 +4144,42 @@ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPa
     )]
     let filenames: *mut NSArray<NSString> =
         unsafe { msg_send![pasteboard, propertyListForType: NSFilenamesPboardType] };
-    let filenames = unsafe { filenames.as_ref() }?;
-    for file in filenames {
-        let path = unsafe {
-            let f = file.UTF8String();
-            CStr::from_ptr(f).to_string_lossy().into_owned()
-        };
-        paths.push(PathBuf::from(path))
+    if let Some(filenames) = unsafe { filenames.as_ref() } {
+        paths.extend(filenames.iter().map(|file| PathBuf::from(file.to_string())));
     }
-    Some(ExternalPaths(paths))
+    let board = unsafe { &*pasteboard.cast::<NSPasteboard>() };
+    if paths.is_empty()
+        && let Some(items) = board.pasteboardItems()
+    {
+        paths.extend(items.iter().filter_map(|item| {
+            let url = item.stringForType(unsafe { NSPasteboardTypeFileURL })?;
+            file_url_path(&url)
+        }));
+    }
+    if paths.is_empty()
+        && let Some(text) = board.stringForType(unsafe { NSPasteboardTypeString })
+    {
+        paths = text
+            .to_string()
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                if line.starts_with("file://") {
+                    file_url_path(&NSString::from_str(line))
+                } else {
+                    let path = PathBuf::from(line);
+                    (path.is_absolute() && path.exists()).then_some(path)
+                }
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_default();
+    }
+    if paths.is_empty()
+        && let Some(url) = board.stringForType(unsafe { NSPasteboardTypeURL })
+    {
+        paths.push(file_url_path(&url)?);
+    }
+    (!paths.is_empty()).then_some(ExternalPaths(paths))
 }
 
 extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
