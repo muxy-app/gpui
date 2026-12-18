@@ -3800,6 +3800,7 @@ pub struct ElementHoverState {
 }
 
 pub(crate) enum ActiveTooltip {
+    Suppressed,
     /// Currently delaying before showing the tooltip.
     WaitingForShow { _task: Task<()> },
     /// Tooltip is visible, element was hovered or for hoverable tooltips, the tooltip was hovered.
@@ -3821,7 +3822,7 @@ pub(crate) fn clear_active_tooltip(
 ) {
     match active_tooltip.borrow_mut().take() {
         None => {}
-        Some(ActiveTooltip::WaitingForShow { .. }) => {}
+        Some(ActiveTooltip::Suppressed | ActiveTooltip::WaitingForShow { .. }) => {}
         Some(ActiveTooltip::Visible { .. }) => window.refresh(),
         Some(ActiveTooltip::WaitingForHide { .. }) => window.refresh(),
     }
@@ -3833,7 +3834,7 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
 ) {
     let should_clear = match active_tooltip.borrow().as_ref() {
         None => false,
-        Some(ActiveTooltip::WaitingForShow { .. }) => false,
+        Some(ActiveTooltip::Suppressed | ActiveTooltip::WaitingForShow { .. }) => false,
         Some(ActiveTooltip::Visible { is_hoverable, .. }) => !is_hoverable,
         Some(ActiveTooltip::WaitingForHide { .. }) => false,
     };
@@ -3849,7 +3850,7 @@ pub(crate) fn set_tooltip_on_window(
 ) -> Option<TooltipId> {
     let tooltip = match active_tooltip.borrow().as_ref() {
         None => return None,
-        Some(ActiveTooltip::WaitingForShow { .. }) => return None,
+        Some(ActiveTooltip::Suppressed | ActiveTooltip::WaitingForShow { .. }) => return None,
         Some(ActiveTooltip::Visible { tooltip, .. }) => tooltip.clone(),
         Some(ActiveTooltip::WaitingForHide { tooltip, .. }) => tooltip.clone(),
     };
@@ -3892,8 +3893,15 @@ pub(crate) fn register_tooltip_mouse_handlers(
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
-        move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
-            if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+        let check_is_hovered = check_is_hovered.clone();
+        move |_: &MouseDownEvent, phase, window: &mut Window, _cx| {
+            if !phase.capture() || tooltip_id.is_some_and(|id| id.is_hovered(window)) {
+                return;
+            }
+            if check_is_hovered(window) {
+                clear_active_tooltip(&active_tooltip, window);
+                active_tooltip.borrow_mut().replace(ActiveTooltip::Suppressed);
+            } else {
                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
             }
         }
@@ -3994,6 +4002,13 @@ fn handle_tooltip_mouse_move(
                 Action::ScheduleShow
             } else {
                 Action::None
+            }
+        }
+        Some(ActiveTooltip::Suppressed) => {
+            if check_is_hovered(window) {
+                Action::None
+            } else {
+                Action::CancelShow
             }
         }
         Some(ActiveTooltip::WaitingForShow { .. }) => {
@@ -4155,7 +4170,7 @@ fn handle_tooltip_check_visible_and_update(
                 Action::None
             }
         }
-        None | Some(ActiveTooltip::WaitingForShow { .. }) => Action::None,
+        None | Some(ActiveTooltip::Suppressed | ActiveTooltip::WaitingForShow { .. }) => Action::None,
     };
 
     match action {
