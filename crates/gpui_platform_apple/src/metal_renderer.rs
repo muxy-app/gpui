@@ -470,6 +470,10 @@ impl MetalRenderer {
         };
         // Native views sit beneath the layer, so it can only be opaque, and
         // eligible for direct-to-display presentation, while none are showing.
+        let transactional = self.presents_with_transaction || scene.synchronize_native_layers;
+        if layer.presentsWithTransaction() != transactional {
+            layer.setPresentsWithTransaction(transactional);
+        }
         let shows_native_views = !scene.native_views.is_empty();
         if shows_native_views != self.shows_native_views {
             self.shows_native_views = shows_native_views;
@@ -498,7 +502,7 @@ impl MetalRenderer {
             }
         };
 
-        if self.presents_with_transaction {
+        if transactional {
             command_buffer.commit();
             command_buffer.waitUntilScheduled();
             drawable.present();

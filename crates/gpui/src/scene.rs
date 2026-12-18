@@ -51,6 +51,7 @@ struct Layer {
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
+    pub synchronize_native_layers: bool,
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree,
     layer_stack: Vec<usize>,
@@ -70,6 +71,7 @@ pub struct Scene {
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        self.synchronize_native_layers = false;
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
