@@ -6558,6 +6558,12 @@ impl Window {
         // Set the cursor only if we're the active window.
         if self.is_window_hovered() {
             // A drag can start before the next paint records its cursor in the frame.
+            if cx.active_drag_cursor_style().is_none()
+                && !self.rendered_frame.cursor_styles.iter().any(|request| request.hitbox_id.is_none())
+                && self.platform_window.is_child_view_hovered()
+            {
+                return;
+            }
             let style = cx
                 .active_drag_cursor_style()
                 .or_else(|| self.rendered_frame.cursor_style(self))

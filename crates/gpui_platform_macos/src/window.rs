@@ -1931,6 +1931,23 @@ impl PlatformWindow for MacWindow {
         false
     }
 
+    fn is_child_view_hovered(&self) -> bool {
+        let (view, window) = {
+            let state = self.0.lock();
+            (state.native_view.as_ptr(), state.native_window)
+        };
+        unsafe {
+            let parent: *mut AnyObject = msg_send![view, superview];
+            if parent.is_null() {
+                return false;
+            }
+            let point: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
+            let local: NSPoint = msg_send![parent, convertPoint: point, fromView: ptr::null::<AnyObject>()];
+            let hit: *mut AnyObject = msg_send![view, hitTest: local];
+            !hit.is_null() && hit != view
+        }
+    }
+
     fn set_title(&mut self, title: &str) {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
