@@ -7,6 +7,7 @@
 mod display;
 mod display_link;
 mod events;
+pub use events::keystroke_from_native_event;
 mod keyboard;
 mod pasteboard;
 mod quick_look;

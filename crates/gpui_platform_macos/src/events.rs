@@ -345,6 +345,12 @@ pub(crate) unsafe fn platform_input_from_native(
     }
 }
 
+#[allow(missing_docs)]
+pub fn keystroke_from_native_event(event: &NSEvent) -> Option<Keystroke> {
+    matches!(event.r#type(), NSEventType::KeyDown | NSEventType::KeyUp)
+        .then(|| parse_keystroke(event))
+}
+
 pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
     let characters = unsafe {
         let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
