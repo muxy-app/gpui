@@ -133,6 +133,27 @@ impl<T: ReceiveData> DataOffer<T> {
         }
         None
     }
+
+    fn read_paths(&self, connection: &Connection) -> Option<gpui::ExternalPaths> {
+        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
+            return None;
+        }
+        crate::linux::platform::paths_from_uri_list(
+            &self.read_bytes(connection, FILE_LIST_MIME_TYPE)?,
+        )
+    }
+
+    fn read_item(&self, connection: &Connection) -> Option<ClipboardItem> {
+        let content = self
+            .read_text(connection)
+            .or_else(|| self.read_image(connection));
+        let Some(paths) = self.read_paths(connection) else {
+            return content;
+        };
+        let mut entries = vec![ClipboardEntry::ExternalPaths(paths)];
+        entries.extend(content.into_iter().flat_map(ClipboardItem::into_entries));
+        Some(ClipboardItem { entries })
+    }
 }
 
 impl Clipboard {
@@ -200,9 +221,7 @@ impl Clipboard {
             return self.contents.clone();
         }
 
-        let item = offer
-            .read_text(&self.connection)
-            .or_else(|| offer.read_image(&self.connection))?;
+        let item = offer.read_item(&self.connection)?;
 
         self.cached_read = Some(item.clone());
         Some(item)
@@ -218,9 +237,7 @@ impl Clipboard {
             return self.primary_contents.clone();
         }
 
-        let item = offer
-            .read_text(&self.connection)
-            .or_else(|| offer.read_image(&self.connection))?;
+        let item = offer.read_item(&self.connection)?;
 
         self.cached_primary_read = Some(item.clone());
         Some(item)

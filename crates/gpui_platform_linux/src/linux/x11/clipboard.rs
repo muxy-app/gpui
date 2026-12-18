@@ -79,7 +79,7 @@ x11rb::atom_manager! {
         TEXT_MIME_UNKNOWN: b"text/plain",
 
         // HTML: b"text/html",
-        // URI_LIST: b"text/uri-list",
+        URI_LIST: b"text/uri-list",
 
         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
@@ -1043,6 +1043,7 @@ impl Clipboard {
         let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
         format_atoms.extend_from_slice(text_format_atoms);
+        format_atoms.insert(0, self.inner.atoms.URI_LIST);
 
         let result = self.inner.read(&format_atoms, selection)?;
 
@@ -1051,26 +1052,46 @@ impl Clipboard {
             self.inner.atom_name(result.format)
         );
 
-        for (format_atom, image_format) in image_entries {
-            if result.format == format_atom {
-                let bytes = result.bytes;
-                let id = hash(&bytes);
-                return Ok(ClipboardItem::new_image(&Image {
-                    id,
-                    format: image_format,
-                    bytes,
-                }));
-            }
-        }
-
-        let text = if result.format == self.inner.atoms.STRING {
-            // ISO Latin-1
-            // See: https://stackoverflow.com/questions/28169745/what-are-the-options-to-convert-iso-8859-1-latin-1-to-a-string-utf-8
-            result.bytes.into_iter().map(|c| c as char).collect()
+        let paths = if result.format == self.inner.atoms.URI_LIST {
+            crate::linux::platform::paths_from_uri_list(&result.bytes)
         } else {
-            String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
+            None
         };
-        Ok(ClipboardItem::new_string(text))
+        let content = |result: ClipboardData| {
+            for (format_atom, image_format) in image_entries {
+                if result.format == format_atom {
+                    let bytes = result.bytes;
+                    let id = hash(&bytes);
+                    return Ok(ClipboardItem::new_image(&Image {
+                        id,
+                        format: image_format,
+                        bytes,
+                    }));
+                }
+            }
+
+            let text = if result.format == self.inner.atoms.STRING {
+                // ISO Latin-1
+                // See: https://stackoverflow.com/questions/28169745/what-are-the-options-to-convert-iso-8859-1-latin-1-to-a-string-utf-8
+                result.bytes.into_iter().map(|c| c as char).collect()
+            } else {
+                String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
+            };
+            Ok(ClipboardItem::new_string(text))
+        };
+        if result.format != self.inner.atoms.URI_LIST {
+            return content(result);
+        }
+        let beside = self
+            .inner
+            .read(&format_atoms[1..], selection)
+            .and_then(content);
+        let Some(paths) = paths else {
+            return beside;
+        };
+        let mut entries = vec![gpui::ClipboardEntry::ExternalPaths(paths)];
+        entries.extend(beside.into_iter().flat_map(ClipboardItem::into_entries));
+        Ok(ClipboardItem { entries })
     }
 
     pub fn is_owner(&self, selection: ClipboardKind) -> bool {

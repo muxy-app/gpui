@@ -2220,3 +2220,14 @@ mod display_mode_tests {
         );
     }
 }
+
+#[cfg(any(feature = "x11", feature = "wayland"))]
+pub(super) fn paths_from_uri_list(list: &[u8]) -> Option<gpui::ExternalPaths> {
+    let paths: smallvec::SmallVec<[_; 2]> = String::from_utf8_lossy(list)
+        .lines()
+        .filter_map(|line| url::Url::parse(line).ok())
+        .filter(|url| url.scheme() == "file")
+        .filter_map(|url| url.to_file_path().ok())
+        .collect();
+    (!paths.is_empty()).then_some(gpui::ExternalPaths(paths))
+}
