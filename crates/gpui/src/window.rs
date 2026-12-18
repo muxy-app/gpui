@@ -11721,6 +11721,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn cached_child_remains_accessible_across_frames(cx: &mut TestAppContext) {
+        struct Child;
+        struct Root(Entity<Child>);
+
+        impl Render for Child {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().id("target").role(crate::Role::Button).size_full()
+            }
+        }
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0
+                    .clone()
+                    .cached(crate::StyleRefinement::default().size(px(100.)))
+            }
+        }
+
+        let (_, cx) = cx.add_window_view(|_, cx| Root(cx.new(|_| Child)));
+        cx.update(|window, cx| {
+            window.a11y = super::A11y::new(Arc::new(true.into()), false, None);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let nodes: Vec<_> = window.a11y.node_bounds.keys().copied().collect();
+            assert!(!nodes.is_empty());
+            window.draw(cx).clear(cx);
+            for id in nodes {
+                assert!(window.a11y.node_bounds.contains_key(&id));
+            }
+        });
+    }
+
+    #[gpui::test]
     fn cached_view_follows_inherited_opacity(cx: &mut TestAppContext) {
         struct Child {
             renders: usize,
